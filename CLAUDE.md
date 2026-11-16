@@ -1,41 +1,45 @@
-# Ferrite — Project Instructions
+# Local Coding Agent — Project Instructions
 
-## Project Overview
+Repo-specific only. General standards (planning, SOLID/DRY/KISS, layering, logging,
+file-size limits, changelog per phase, CI and push policy) live in `~/.claude/CLAUDE.md`.
 
-Ferrite is an autonomous storage diagnostics and data recovery tool written in pure Rust.
-See `docs/architecture.md` for the full crate dependency diagram and design rationale.
+## Overview
 
-## Crate Naming
+Autonomous coding agent (Python 3.11+, package `local-coding-agent`): multi-agent
+orchestration, SDLC pipeline, MCP tools, RAG/wiki/episodic memory, Discord remote control.
+Local models (LM Studio, TurboQuantLoader, Ollama) with OpenRouter as cloud fallback.
+Details: `README.md`, `docs/capabilities.md`, `docs/agent-evolution.md`.
 
-All crates use the `ferrite-` prefix: `ferrite-core`, `ferrite-blockdev`, etc.
-The binary is named `ferrite`.
+## Layout
 
-## Architecture Rules
+| Path | Purpose |
+|------|---------|
+| `agent/` | Agents, orchestration, memory, subagents, security, tools |
+| `api/` | FastAPI server (`api.main:app`) and Discord bot (`api.discord_bot`) |
+| `llm/` | Model clients and `ModelRouter` (local → remote fallback chain) |
+| `mcp/` | MCP tools and transports |
+| `observability/` | Logging, metrics, cost tracking |
+| `supervisor.py` | Starts and monitors API + bot |
+| `config/` | `models.yaml`, `task_classifier.yaml`, `environment.yaml` |
+| `aiChangeLog/` | One `phase-NN.md` per phase |
 
-1. **Pure Rust only** — no FFI with C libraries (libtsk, libparted, libsmartmon rejected).
-2. **Three-layer architecture:** Reasoning (logic) / Memory (state) / Tools (side effects).
-3. **Traits over concretions** — `BlockDevice`, `FilesystemParser`, etc. are traits; platform impls live in separate modules.
-4. **`thiserror` in library crates, `anyhow` in binary** — never swap these.
-5. **`tracing` for all logging** — subscriber configured only in `src/main.rs`.
-6. **Read-only access to source drives** — never write to the source device.
+## Commands
 
-## Phase Dependency Order
-
+```powershell
+python -m pip install -e ".[dev]"
+python -m pytest -m "not external"    # external = real network/LLM calls
+python -m ruff check <changed .py files>
+python supervisor.py                  # run API + bot
 ```
-Phase 0 → Phase 1 → Phase 2
-                  → Phase 3 (parallel)
-                  → Phase 4 → Phase 5
-                  → Phase 6
-                            → Phase 7 (TUI, integrates all)
-```
 
-## Test Requirements
+Black is configured (line length 100) but not enforced; don't mass-reformat unrelated files.
 
-Every phase must pass before moving to the next:
-- `cargo test --workspace`
-- `cargo clippy --workspace -- -D warnings`
-- `cargo fmt --check`
+## Repo-specific rules
 
-## Change Log
-
-Every phase must produce `aiChangeLog/phase-XX.md` before the phase commit.
+- `AGENTS.md` is injected into the product's own sub-agents for projects *they* build.
+  It is not instructions for working on this repo; don't copy its rules here.
+- `.env` is git-ignored: never commit, open or print it. `.env.example` is placeholders only.
+- After adding a skill, agent, hook, or significant orchestration/model-routing change,
+  run `/log-capability` (appends to `docs/agent-evolution.md`).
+- `llm/model_router.py` exceeds the 600-line soft limit; split it via the refactoring protocol.
+- `.github/workflows` run only on `main` and PRs; no workflow runs on feature-branch pushes.
