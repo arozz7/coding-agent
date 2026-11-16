@@ -56,6 +56,7 @@ class OllamaClient:
         messages: Optional[list[dict]] = None,
         max_tokens: int = 8192,
         usage_out: Optional[dict] = None,
+        tools: Optional[list[dict]] = None,
     ) -> str:
         """Generate a completion.
 
@@ -73,6 +74,13 @@ class OllamaClient:
                 ``prompt_tokens``/``completion_tokens``/``total_tokens`` when
                 the response includes a ``usage`` object (TurboQuantLoader and
                 most OpenAI-compatible backends do). Left untouched if absent.
+            tools: OpenAI-style tool/function schemas. When present,
+                TurboQuantLoader injects a `<tools>` system-prompt block and
+                instructs the model to respond with `<tool_call>{...}</tool_call>`
+                — this is a prompt convention on that backend, not a
+                structured response field, so the tag stays embedded in the
+                returned ``content`` for the caller to parse (see
+                agent/agents/tool_call_parsing.py).
         """
         url = self._get_chat_endpoint()
         self.logger.info("ollama_generate_start", model=model, prompt_len=len(prompt), url=url)
@@ -99,6 +107,7 @@ class OllamaClient:
                 self._do_generate(
                     url, model, prompt, system_prompt, enable_thinking, timeout, messages, max_tokens,
                     usage_out=usage_out,
+                    tools=tools,
                 ),
                 timeout=timeout,
             )
@@ -117,6 +126,7 @@ class OllamaClient:
         messages: Optional[list[dict]] = None,
         max_tokens: int = 8192,
         usage_out: Optional[dict] = None,
+        tools: Optional[list[dict]] = None,
     ) -> str:
         """Inner coroutine — executed inside asyncio.wait_for by generate().
 
@@ -146,6 +156,8 @@ class OllamaClient:
             # LM Studio / vLLM Qwen3 extension — disables the <think> phase
             # so the model always returns a direct content response.
             payload["enable_thinking"] = False
+        if tools:
+            payload["tools"] = tools
 
         def _sync_post() -> dict[str, Any]:
             """Synchronous httpx POST — safe to run in a thread pool."""

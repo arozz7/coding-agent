@@ -295,6 +295,8 @@ class ModelRouter(EvaluatorSelectorMixin):
         system_prompt: Optional[str] = None,
         messages: Optional[List[dict]] = None,
         max_tokens: Optional[int] = None,
+        tools: Optional[List[dict]] = None,
+        tool_calls_out: Optional[list] = None,
     ) -> str:
         """Generate a completion.
 
@@ -307,6 +309,16 @@ class ModelRouter(EvaluatorSelectorMixin):
         ``max_tokens`` overrides the per-model ``max_tokens`` setting in
         models.yaml for this single call.  Leave as ``None`` (default) to use
         the model's own budget.
+
+        ``tools``: OpenAI-style tool/function schemas, forwarded to whichever
+        backend is selected. Used by the tool-calling agentic loop
+        (agent/agents/tool_calling_loop.py) — see
+        docs/plans/tool-calling-migration-plan.md. ``tool_calls_out``, if
+        given, is filled in-place with a structured ``tool_calls`` array when
+        the backend returns one natively (hosted providers only — local/
+        turboquant backends embed the call as a `<tool_call>` tag in the
+        returned text instead; the caller parses that with
+        agent/agents/tool_call_parsing.py).
         """
         import asyncio
         await self.rate_limiter.acquire(config.name)
@@ -364,11 +376,13 @@ class ModelRouter(EvaluatorSelectorMixin):
                         messages=messages,
                         max_tokens=effective_max_tokens,
                         usage_out=usage_out,
+                        tools=tools,
                     )
                 else:
                     usage_out = {}
                     result = await self.cloud.generate(
-                        prompt, config, system_prompt=system_prompt, usage_out=usage_out
+                        prompt, config, system_prompt=system_prompt, usage_out=usage_out,
+                        messages=messages, tools=tools, tool_calls_out=tool_calls_out,
                     )
 
                 usage = UsageInfo(**usage_out) if usage_out else None
@@ -435,6 +449,7 @@ class ModelRouter(EvaluatorSelectorMixin):
                     original_error=e,
                     system_prompt=system_prompt,
                     messages=messages,
+                    tools=tools,
                 )
 
             except RateLimitExceeded as e:
@@ -462,6 +477,7 @@ class ModelRouter(EvaluatorSelectorMixin):
                         original_error=None,
                         system_prompt=system_prompt,
                         messages=messages,
+                        tools=tools,
                     )
                 raise
 
@@ -495,6 +511,7 @@ class ModelRouter(EvaluatorSelectorMixin):
                         original_error=None,
                         system_prompt=system_prompt,
                         messages=messages,
+                        tools=tools,
                     )
                 raise LLMError(f"OpenRouter model {config.name!r} is out of free credits and no fallback available") from None
 
@@ -555,6 +572,7 @@ class ModelRouter(EvaluatorSelectorMixin):
                         original_error=e,
                         system_prompt=system_prompt,
                         messages=messages,
+                        tools=tools,
                     )
 
                 self.logger.error(
@@ -588,6 +606,7 @@ class ModelRouter(EvaluatorSelectorMixin):
         system_prompt: Optional[str] = None,
         messages: Optional[List[dict]] = None,
         max_tokens: Optional[int] = None,
+        tools: Optional[List[dict]] = None,
     ) -> str:
         """Try each model in the fallback chain in order.
 
@@ -632,6 +651,7 @@ class ModelRouter(EvaluatorSelectorMixin):
             max_tokens=max_tokens,
             system_prompt=system_prompt,
             messages=messages,
+            tools=tools,
         )
 
     async def generate_stream(

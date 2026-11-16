@@ -1,17 +1,24 @@
-"""Fix-and-rerun loop — extracted from DeveloperRole.execute().
+"""Fix-and-rerun loop — formerly called from DeveloperRole.execute().
 
-If any commands failed after the initial write, this loop asks the LLM to
-fix the code and re-runs the original failing command explicitly after
-each fix (regardless of what shell blocks the LLM's fix response includes),
-up to MAX_FIX_ITERATIONS times. Detects cycling (the same file set touched on
-consecutive attempts without resolving the failure), nudging the model to
-change approach before aborting early rather than burning the whole
-iteration budget.
+SUPERSEDED (see docs/plans/tool-calling-migration-plan.md): DeveloperRole now
+runs entirely through agent/agents/tool_calling_loop.py's multi-turn
+tool-calling loop, which folds "run a command, see it fail, fix, re-run"
+into ordinary tool-call turns within the same conversation — no separate
+fix-loop entry point is needed, since the model sees each shell tool's real
+result before its next turn instead of guessing blind inside one giant
+completion. This module is kept (not deleted) per this repo's no-deletions
+convention, but nothing in the active code path imports it anymore. The
+file-context-seeding heuristic below (error-text file extraction) was ported
+into tool_calling_loop.py's `_build_seed_context`; the cycling-detection
+approach (repeated identical action) was generalized into
+tool_calling_loop.py's `_tool_signature`/`_CYCLE_ABORT_STREAK`.
 
-All dependencies (model_router, tool_executor, logger, system_prompt, the
-shell-block runner) are passed in explicitly rather than read off `self`,
-so this is a free function rather than a method — DeveloperRole.execute()
-calls it once real_failures/tool_executor are confirmed present.
+Original docstring, for reference: if any commands failed after the initial
+write, this loop asked the LLM to fix the code and re-run the original
+failing command explicitly after each fix, up to MAX_FIX_ITERATIONS times,
+detecting cycling (the same file set touched on consecutive attempts without
+resolving the failure) and nudging the model to change approach before
+aborting early.
 """
 from __future__ import annotations
 

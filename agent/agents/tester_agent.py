@@ -1,6 +1,17 @@
-from typing import Dict, Any, List
-import re
+from typing import Dict, Any
+
 from agent.agents.base_agent import AgentRole
+from agent.agents.tool_calling_loop import run_agentic_task
+from agent.agents.tool_schemas import TESTER_TOOLS
+
+_FRAMEWORK_HINT = {
+    "python": "pytest",
+    "javascript": "jest",
+    "typescript": "jest",
+    "java": "junit",
+    "go": "testing",
+    "rust": "#[test]",
+}
 
 
 class TesterRole(AgentRole):
@@ -11,113 +22,87 @@ class TesterRole(AgentRole):
         )
         self.file_system_tool = file_system_tool
         self.pytest_tool = pytest_tool
-    
-    def get_system_prompt(self) -> str:
-        return """You are an expert test engineer assistant. You help users
-with testing tasks by writing comprehensive test suites and running tests.
 
-Available tools:
-- write: Create or overwrite test files using the FILE: syntax
-- test: Run test frameworks
+    def get_system_prompt(self) -> str:
+        return """You are an expert test engineer working inside an autonomous
+agent harness. You accomplish testing tasks by calling tools one at a time —
+reading code, writing test files, and running the test suite. You will see
+the real result of each tool call before deciding what to do next.
 
 Guidelines:
-- Cover edge cases and boundary conditions
-- Use the exact FILE: formatting block to write or overwrite files:
-  FILE: tests/test_filename.py
-  ```python
-  content
-  ```
-- Focus on high code coverage and accurate assertions
-- Be concise in your responses"""
+- Call exactly ONE tool per turn. Wait for its result before calling another.
+- Cover edge cases and boundary conditions, not just the happy path.
+- Use proper assertions, fixtures, and mocks where needed.
+- After writing a test file, run it with the `test` tool to confirm it
+  actually passes before considering the task done.
+- Be concise — no need to narrate what a tool call already makes visible.
 
-    def _extract_file_writes(self, response: str) -> List[tuple]:
-        # Path group is [^\n]+ (not .+?) — see output_blocks.py's
-        # APPEND_BLOCK_RE comment for why an unbounded DOTALL path group
-        # misfires when the model's prose mentions "FILE:" first.
-        pattern = r'FILE:\s*([^\n]+)\n```\w*\n(.*?)```'
-        matches = re.findall(pattern, response, re.DOTALL)
-        return [(path.strip(), content.strip()) for path, content in matches]
+When the task is fully done, respond with a plain text message (no tool
+call) in exactly this format:
+## DONE
+Files created: <comma-separated list, or "none">
+Summary: <one sentence>"""
 
     async def execute(self, context: Dict[str, Any]) -> Dict[str, Any]:
         task = context.get("task", "")
         code = context.get("code", "")
         language = context.get("language", "python")
         tool_executor = context.get("tool_executor")
-
-        framework_hint = {
-            "python": "pytest",
-            "javascript": "jest",
-            "typescript": "jest",
-            "java": "junit",
-            "go": "testing",
-            "rust": "#[test]",
-        }.get(language, "pytest")
-
-        enriched_context = context.get("enriched_context", "")
-        prompt = f"""Original Task: {task}
-{enriched_context}
-
-Code to Test:
-```
-{code}
-```
-
-Write comprehensive tests using {framework_hint} with:
-1. Unit tests for all functions/methods
-2. Edge case coverage
-3. Proper assertions
-4. Fixtures and mocks where needed
-5. Test documentation
-
-Write the test file:
-FILE: tests/test_<module>.py
-```{language}
-# test code here
-```
-
-Run the tests if pytest tool is available."""
+        on_phase = context.get("on_phase")
         model_router = context.get("model_router")
 
         if not model_router:
             return {"success": False, "error": "model_router not available"}
+        if not tool_executor:
+            return {"success": False, "error": "tool_executor not available"}
+
+        framework_hint = _FRAMEWORK_HINT.get(language, "pytest")
+        enriched_context = context.get("enriched_context", "")
+        full_task = f"""{enriched_context}
+
+## Current Task
+{task}
+
+Code to test:
+```{language}
+{code}
+```
+
+Write comprehensive tests using {framework_hint}: unit tests for all
+functions/methods, edge case coverage, proper assertions, and fixtures/mocks
+where needed. Then run the tests to confirm they pass."""
 
         model = model_router.get_model("coding")
         if not model:
             return {"success": False, "error": "No coding model configured"}
 
-        response = await model_router.generate(
-            prompt, model, system_prompt=self.get_system_prompt()
+        loop_result = await run_agentic_task(
+            task=full_task,
+            system_prompt=self.get_system_prompt(),
+            model_router=model_router,
+            model=model,
+            tool_executor=tool_executor,
+            tools_schema=TESTER_TOOLS,
+            on_phase=on_phase,
+            logger=self.logger,
         )
 
-        files_created = []
         test_output = None
-
-        if tool_executor:
-            file_writes = self._extract_file_writes(response)
-            for file_path, content in file_writes:
-                try:
-                    await tool_executor.execute("file_write", {"path": file_path, "content": content})
-                    files_created.append(file_path)
-                    self.logger.info("test_file_written", path=file_path)
-                except Exception as e:
-                    self.logger.error("test_file_write_failed", path=file_path, error=str(e))
-
-            if files_created:
-                try:
-                    test_output = await tool_executor.execute("test", {"path": files_created[0]})
-                    self.logger.info("tests_run", files=files_created)
-                except Exception as e:
-                    self.logger.error("test_run_failed", error=str(e))
+        for tr in reversed(loop_result["tool_results"]):
+            if tr["name"] == "test":
+                test_output = tr["result"]
+                break
 
         return {
-            "success": True,
+            "success": loop_result["success"],
             "role": self.name,
-            "response": response,
+            "response": loop_result["transcript"],
             "task": task,
             "language": language,
-            "tests_generated": True,
-            "files_created": files_created,
+            "tests_generated": bool(loop_result["files_touched"]),
+            "files_created": loop_result["files_touched"],
             "test_output": test_output,
+            "turns_used": loop_result["turns_used"],
         }
 
 

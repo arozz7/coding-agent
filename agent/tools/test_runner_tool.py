@@ -11,6 +11,16 @@ class TestRunnerError(Exception):
     pass
 
 
+# No prior wall-clock bound existed here at all — a hung or recursive test
+# run (e.g. a generated test file that shells out to a script which re-runs
+# the whole suite, rediscovering and re-running itself) could block a task
+# indefinitely. See logs/api-20260824-122326.log — a job stuck for hours on
+# exactly this shape. subprocess.TimeoutExpired is a plain Exception, already
+# caught by run()'s existing `except Exception` handler below, so this is a
+# pure bound with no new failure path to handle.
+_DEFAULT_TIMEOUT_SECS = 300
+
+
 class PytestTool:
     def __init__(self, project_root: str):  # noqa: ARG002 — kept for API compat
         # Read workspace from the per-task ContextVar so concurrent jobs are
@@ -21,13 +31,16 @@ class PytestTool:
         self.logger = logger.bind(component="pytest_tool")
 
 
-    def _run_pytest(self, args: List[str], capture_output: bool = True) -> subprocess.CompletedProcess:
+    def _run_pytest(
+        self, args: List[str], capture_output: bool = True, timeout: int = _DEFAULT_TIMEOUT_SECS
+    ) -> subprocess.CompletedProcess:
         cmd = ["pytest"] + args
         result = subprocess.run(
             cmd,
             cwd=str(self.project_root),
             capture_output=capture_output,
             text=True,
+            timeout=timeout,
         )
         return result
 

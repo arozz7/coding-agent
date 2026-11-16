@@ -109,3 +109,40 @@ class TestPytestTool:
             result = tool.run()
             assert result["passed"] == 10
             assert result["skipped"] == 3
+
+    @patch("subprocess.run")
+    def test_run_passes_a_wall_clock_timeout(self, mock_run):
+        # Regression: logs/api-20260824-122326.log — a job stuck for hours
+        # because subprocess.run() here had no timeout at all, so a hung or
+        # recursively self-invoking test run (a generated test file that
+        # shells out to a script re-running the whole suite, rediscovering
+        # itself) blocked the task indefinitely.
+        from agent.tools import PytestTool
+
+        mock_result = Mock()
+        mock_result.returncode = 0
+        mock_result.stdout = "1 passed"
+        mock_result.stderr = ""
+        mock_run.return_value = mock_result
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tool = PytestTool(tmpdir)
+            tool.run()
+
+        assert mock_run.call_args.kwargs.get("timeout") is not None
+        assert mock_run.call_args.kwargs["timeout"] > 0
+
+    @patch("subprocess.run")
+    def test_run_reports_timeout_as_failure_not_a_hang(self, mock_run):
+        import subprocess
+
+        from agent.tools import PytestTool
+
+        mock_run.side_effect = subprocess.TimeoutExpired(cmd="pytest", timeout=300)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tool = PytestTool(tmpdir)
+            result = tool.run()
+
+        assert result["success"] is False
+        assert "timed out" in result["error"].lower()

@@ -46,17 +46,37 @@ class CloudAPIClient:
         config: "ModelConfig",
         system_prompt: Optional[str] = None,
         usage_out: Optional[dict] = None,
+        messages: Optional[list[dict]] = None,
+        tools: Optional[list[dict]] = None,
+        tool_calls_out: Optional[list] = None,
     ) -> str:
         """``usage_out``, if given, is filled in-place with the provider's real
         token usage when the response includes one. Only the OpenAI-compatible
         path populates it today (Phase 1) — anthropic/openrouter accept the
-        param but leave it empty for now (Phase 3 adds their extraction)."""
+        param but leave it empty for now (Phase 3 adds their extraction).
+
+        ``messages``, if given, replaces the ``[system, user]`` pair normally
+        built from ``prompt``/``system_prompt`` — used by the tool-calling
+        agentic loop (agent/agents/tool_calling_loop.py) to send a growing
+        multi-turn conversation. ``tools``, if given, is forwarded as the
+        request's OpenAI-style tool schemas. ``tool_calls_out``, if given, is
+        filled in-place with the provider's structured ``message.tool_calls``
+        array when present — hosted OpenAI-compatible providers return this
+        as a genuine API field (unlike TurboQuantLoader/Ollama, which embed a
+        `<tool_call>` tag in plain ``content`` — see
+        agent/agents/tool_call_parsing.py for that fallback path). Only the
+        OpenAI-compatible path extracts it today; anthropic/openrouter accept
+        the param but leave it empty (Phase 3 scope, not needed for the
+        turboquant-first migration this parameter was added for)."""
         kind = self._endpoint_type(config)
         if kind == "anthropic":
             return await self._anthropic_generate(prompt, config, system_prompt)
         if kind == "openrouter":
             return await self._openrouter_generate(prompt, config, system_prompt)
-        return await self._openai_generate(prompt, config, system_prompt, usage_out=usage_out)
+        return await self._openai_generate(
+            prompt, config, system_prompt, usage_out=usage_out,
+            messages=messages, tools=tools, tool_calls_out=tool_calls_out,
+        )
 
     async def stream_generate(
         self, prompt: str, config: "ModelConfig", system_prompt: Optional[str] = None
@@ -140,20 +160,26 @@ class CloudAPIClient:
         config: "ModelConfig",
         system_prompt: Optional[str],
         usage_out: Optional[dict] = None,
+        messages: Optional[list[dict]] = None,
+        tools: Optional[list[dict]] = None,
+        tool_calls_out: Optional[list] = None,
     ) -> str:
         headers = {
             "Authorization": f"Bearer {config.api_key or ''}",
             "content-type": "application/json",
         }
-        messages = []
-        if system_prompt:
-            messages.append({"role": "system", "content": system_prompt})
-        messages.append({"role": "user", "content": prompt})
+        if messages is None:
+            messages = []
+            if system_prompt:
+                messages.append({"role": "system", "content": system_prompt})
+            messages.append({"role": "user", "content": prompt})
 
         payload = {
             "model": config.name,
             "messages": messages,
         }
+        if tools:
+            payload["tools"] = tools
 
         async with httpx.AsyncClient(timeout=120.0) as client:
             response = await client.post(
@@ -171,7 +197,10 @@ class CloudAPIClient:
                 usage_out["completion_tokens"] = usage.get("completion_tokens", 0)
                 usage_out["total_tokens"] = usage.get("total_tokens", 0)
 
-            if not content:
+            if tool_calls_out is not None and (structured_calls := message.get("tool_calls")):
+                tool_calls_out.extend(structured_calls)
+
+            if not content and not tool_calls_out:
                 # Same failure mode ollama_client.py already guards against:
                 # a reasoning model spent its whole max_tokens budget on the
                 # <think> trace and never reached an answer. Returning the

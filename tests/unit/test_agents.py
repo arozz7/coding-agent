@@ -72,133 +72,74 @@ class TestArchitectRole:
 
 
 class TestDeveloperRole:
+    # DeveloperRole.execute() now delegates entirely to
+    # agent/agents/tool_calling_loop.py's multi-turn tool-calling loop (see
+    # docs/plans/tool-calling-migration-plan.md) rather than parsing
+    # FILE:/APPEND:/EDIT:/REPLACE:/```shell markup out of one giant
+    # completion — the old _run_shell_blocks/markup-parsing tests moved to
+    # tests/unit/test_tool_calling_loop.py, which exercises the loop
+    # directly. The tests here only cover DeveloperRole.execute()'s own
+    # wiring (context handling, error cases) — see also
+    # tests/unit/test_developer_agent_fix_loop.py for the full agentic-flow
+    # characterization tests.
+
     @pytest.mark.asyncio
-    async def test_run_shell_blocks_routes_powershell_script_through_temp_file(self):
-        # Regression: logs/api-20260819-201238.log — a PowerShell block
-        # assigning $root/$log/$err and calling Start-Process was split
-        # naively by newline into per-line "commands", each failing with
-        # WinError 2. Such a block must be written to a temp .ps1 and
-        # invoked as one powershell -File call instead.
+    async def test_developer_execute_without_tool_executor_fails_clearly(self):
         from agent.agents.developer_agent import DeveloperRole
 
         role = DeveloperRole()
-        response = (
-            "```shell\n"
-            '$root = "J:\\Projects\\agent-workspace\\payment-tracker"\n'
-            '$log  = "$root\\tauri-launch.log"\n'
-            'Start-Process -FilePath "cargo" -ArgumentList "run"\n'
-            "```\n"
-        )
-
-        tool_executor = Mock()
-        tool_executor.execute = AsyncMock(return_value="ok")
-
-        all_outputs, failed_outputs = await role._run_shell_blocks(response, tool_executor)
-
-        calls = tool_executor.execute.call_args_list
-        write_calls = [c for c in calls if c.args[0] == "file_write"]
-        shell_calls = [c for c in calls if c.args[0] == "shell"]
-
-        assert len(write_calls) == 1
-        assert write_calls[0].args[1]["path"].endswith(".ps1")
-        assert "Start-Process" in write_calls[0].args[1]["content"]
-
-        assert len(shell_calls) == 1
-        shell_cmd = shell_calls[0].args[1]["command"]
-        assert shell_cmd.startswith("powershell -NoProfile -ExecutionPolicy Bypass -File ")
-        # No quotes around the path — shell_tool.py resolves this command via
-        # shlex.split(posix=False) + subprocess.Popen(list, shell=False),
-        # which passes argv literally with no shell to strip quote chars.
-        assert '"' not in shell_cmd
-        assert failed_outputs == []
-
-    @pytest.mark.asyncio
-    async def test_run_shell_blocks_plain_commands_still_split_per_line(self):
-        from agent.agents.developer_agent import DeveloperRole
-
-        role = DeveloperRole()
-        response = "```shell\nnpm install\nnpm run build\n```\n"
-
-        tool_executor = Mock()
-        tool_executor.execute = AsyncMock(return_value="ok")
-
-        await role._run_shell_blocks(response, tool_executor)
-
-        shell_cmds = [
-            c.args[1]["command"] for c in tool_executor.execute.call_args_list if c.args[0] == "shell"
-        ]
-        assert shell_cmds == ["npm install", "npm run build"]
-
-    @pytest.mark.asyncio
-    async def test_run_shell_blocks_skips_block_with_leaked_non_shell_content(self):
-        # Regression: logs/api-20260822-210550.log 02:30:33-34 — an unclosed
-        # ```shell fence let the non-greedy match swallow a REPLACE: block
-        # and bare JS statements, each executed as a shell command and
-        # failing with WinError 2. Such a block must be skipped, not run.
-        from agent.agents.developer_agent import DeveloperRole
-
-        role = DeveloperRole()
-        role.logger = Mock()
-        response = (
-            "```shell\n"
-            "REPLACE: index.html 109-112\n"
-            "<<<\n"
-            "updateHud();\n"
-            ">>>\n"
-            "```\n"
-        )
-
-        tool_executor = Mock()
-        tool_executor.execute = AsyncMock(return_value="ok")
-
-        all_outputs, failed_outputs = await role._run_shell_blocks(response, tool_executor)
-
-        shell_calls = [c for c in tool_executor.execute.call_args_list if c.args[0] == "shell"]
-        assert shell_calls == []
-        assert all_outputs == []
-        assert failed_outputs == []
-
-    @pytest.mark.asyncio
-    async def test_developer_execute(self):
-        from agent.agents.developer_agent import DeveloperRole
-        
-        role = DeveloperRole()
-        
         mock_router = Mock()
-        mock_model = Mock()
-        mock_router.get_model.return_value = mock_model
-        mock_router.generate = AsyncMock(return_value="Implementation code")
-        
+        mock_router.get_model.return_value = Mock()
+
         context = {
             "task": "Implement login",
             "model_router": mock_router,
         }
-        
+
         result = await role.execute(context)
-        
-        assert result["success"] == True
-        assert result["role"] == "developer"
-    
+
+        assert result["success"] == False
+        assert "tool_executor" in result["error"]
+
     @pytest.mark.asyncio
-    async def test_developer_with_architecture_context(self):
+    async def test_developer_execute_without_model_router_fails_clearly(self):
         from agent.agents.developer_agent import DeveloperRole
-        
+
         role = DeveloperRole()
-        
+        result = await role.execute({"task": "Implement login"})
+
+        assert result["success"] == False
+        assert "model_router" in result["error"]
+
+    @pytest.mark.asyncio
+    async def test_developer_with_architecture_context_reaches_the_loop(self):
+        from agent.agents.developer_agent import DeveloperRole
+
+        role = DeveloperRole()
+
         mock_router = Mock()
-        mock_model = Mock()
-        mock_router.get_model.return_value = mock_model
-        mock_router.generate = AsyncMock(return_value="Implementation")
-        
+        mock_router.get_model.return_value = Mock()
+        mock_router.generate = AsyncMock(
+            return_value="## DONE\nFiles created: none\nSummary: reviewed architecture"
+        )
+
+        tool_executor = Mock()
+        tool_executor.execute = AsyncMock(return_value="ok")
+
         context = {
             "task": "Implement login",
             "architecture": "Use MVC pattern",
             "model_router": mock_router,
+            "tool_executor": tool_executor,
         }
-        
+
         result = await role.execute(context)
-        
+
         assert result["success"] == True
+        # The architecture text reached the model as part of the first turn.
+        first_call_kwargs = mock_router.generate.call_args_list[0].kwargs
+        first_user_msg = first_call_kwargs["messages"][1]["content"]
+        assert "MVC pattern" in first_user_msg
 
 
 class TestReviewerRole:
@@ -226,19 +167,10 @@ class TestReviewerRole:
 
 
 class TestTesterRole:
-    def test_extract_file_writes_ignores_prose_mention_of_file(self):
-        # Regression: an unbounded DOTALL path group used to swallow the real
-        # FILE: line when the model's own prose mentioned "FILE:" first.
-        from agent.agents.tester_agent import TesterRole
-
-        role = TesterRole()
-        response = (
-            "I'll add this as a new FILE: for the login test.\n\n"
-            "FILE: tests/test_login.py\n"
-            "```python\ndef test_login():\n    pass\n```\n"
-        )
-        matches = role._extract_file_writes(response)
-        assert matches == [("tests/test_login.py", "def test_login():\n    pass")]
+    # TesterRole.execute() now delegates to agent/agents/tool_calling_loop.py's
+    # multi-turn loop, same as DeveloperRole (see
+    # docs/plans/tool-calling-migration-plan.md and aiChangeLog/phase-70.md's
+    # tester_agent.py follow-up) — no more FILE:-markup parsing to test here.
 
     @pytest.mark.asyncio
     async def test_tester_execute_does_not_override_model_router_timeout(self):
@@ -255,17 +187,21 @@ class TestTesterRole:
         mock_router = Mock()
         mock_model = Mock()
         mock_router.get_model.return_value = mock_model
-        mock_router.generate = AsyncMock(return_value="Test code")
+        mock_router.generate = AsyncMock(
+            return_value="## DONE\nFiles created: none\nSummary: wrote tests"
+        )
+        tool_executor = Mock()
+        tool_executor.execute = AsyncMock(return_value="ok")
 
         context = {
             "task": "Write tests for login",
             "code": "def login(): pass",
             "language": "python",
             "model_router": mock_router,
+            "tool_executor": tool_executor,
         }
         await role.execute(context)
 
-        mock_router.generate.assert_called_once()
         assert "timeout" not in mock_router.generate.call_args.kwargs
 
     @pytest.mark.asyncio
@@ -273,24 +209,46 @@ class TestTesterRole:
         from agent.agents.tester_agent import TesterRole
 
         role = TesterRole()
-        
+
         mock_router = Mock()
         mock_model = Mock()
         mock_router.get_model.return_value = mock_model
-        mock_router.generate = AsyncMock(return_value="Test code")
-        
+        mock_router.generate = AsyncMock(
+            return_value="## DONE\nFiles created: tests/test_login.py\nSummary: wrote tests"
+        )
+        tool_executor = Mock()
+        tool_executor.execute = AsyncMock(return_value="ok")
+
         context = {
             "task": "Write tests for login",
             "code": "def login(): pass",
             "language": "python",
             "model_router": mock_router,
+            "tool_executor": tool_executor,
         }
-        
+
         result = await role.execute(context)
-        
+
         assert result["success"] == True
         assert result["role"] == "tester"
         assert result["language"] == "python"
+
+    @pytest.mark.asyncio
+    async def test_tester_execute_without_tool_executor_fails_clearly(self):
+        from agent.agents.tester_agent import TesterRole
+
+        role = TesterRole()
+        mock_router = Mock()
+        mock_router.get_model.return_value = Mock()
+
+        result = await role.execute({
+            "task": "Write tests for login",
+            "code": "def login(): pass",
+            "model_router": mock_router,
+        })
+
+        assert result["success"] == False
+        assert "tool_executor" in result["error"]
 
 
 class TestBaseAgent:
