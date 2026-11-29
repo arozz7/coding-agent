@@ -1,6 +1,6 @@
 models:
-  # ---- TurboQuantLoader (local llama-server proxy on port 7432) ----
-  # Start TurboQuantLoader before using: .\run.ps1 from J:\Projects\TurboQuantLoader
+  # ---- Inferix, was TurboQuantLoader (local llama-server proxy on port 7432) ----
+  # Start Inferix before using: run .\run.ps1 from your Inferix checkout.
   # Model name must match the .gguf file stem returned by GET /v1/models.
   # single_model_only is overridden to false below — TQL manages its own lifecycle.
   - name: Qwen3.6-27B-Q6_K
