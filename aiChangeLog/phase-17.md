@@ -84,7 +84,7 @@ ShellTool.__init__():
   logs {npm, node, python, git, cargo} → resolved paths (or NOT FOUND)
 ```
 
-On the dev machine: npm resolved via nvm (`C:\Users\arozz\AppData\Local\nvm\v22.15.0\npm.CMD`).
+On the dev machine: npm resolved via nvm (`%LOCALAPPDATA%\nvm\v22.15.0\npm.CMD`).
 
 ---
 

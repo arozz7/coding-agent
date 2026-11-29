@@ -1201,7 +1201,7 @@ Shell commands run by the agent are checked against the workspace boundary. Any 
 
 ```
 # Blocked — targets a path outside the workspace
-del C:\Users\arozz\Documents\important.txt
+del C:\Users\<user>\Documents\important.txt
 
 # Allowed — relative path, resolves inside workspace
 del src/old-file.js
