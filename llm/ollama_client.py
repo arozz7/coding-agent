@@ -1,4 +1,5 @@
 import asyncio
+import json
 import httpx
 from typing import AsyncIterator, Optional, Any
 import structlog
@@ -19,6 +20,30 @@ _MODEL_NOT_READY_HINTS = (
     "not available",
     "crashed",
 )
+
+
+def _append_tool_call_tags(content: str, structured_calls: list[dict]) -> str:
+    """Render OpenAI-style ``message.tool_calls`` as ``<tool_call>`` text.
+
+    Inferix/llama-server returns native structured calls with empty ``content``;
+    the agent loop reads the ``<tool_call>{...}</tool_call>`` text convention
+    (agent/agents/tool_call_parsing.py), so both shapes end up as the same text.
+    """
+    tags = []
+    for call in structured_calls:
+        function = call.get("function", call)
+        name = function.get("name")
+        if not name:
+            continue
+        arguments = function.get("arguments") or {}
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except json.JSONDecodeError:
+                arguments = {}
+        body = json.dumps({"name": name, "arguments": arguments})
+        tags.append(f"<tool_call>\n{body}\n</tool_call>")
+    return "\n".join(part for part in (content, *tags) if part)
 
 
 class ModelNotReadyError(RuntimeError):
@@ -212,6 +237,9 @@ class OllamaClient:
             usage_out["prompt_tokens"] = usage.get("prompt_tokens", 0)
             usage_out["completion_tokens"] = usage.get("completion_tokens", 0)
             usage_out["total_tokens"] = usage.get("total_tokens", 0)
+
+        if structured_calls := message.get("tool_calls"):
+            content = _append_tool_call_tags(content or "", structured_calls)
 
         if not content:
             # Thinking models sometimes produce only reasoning_content with an
