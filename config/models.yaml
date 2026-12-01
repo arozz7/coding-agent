@@ -46,6 +46,20 @@ models:
     # ollama_hard_timeout at 600s before this was raised per-role).
     timeout_secs: 1500
 
+  - name: Qwen3.8-27B-UD-Q6_K_M
+    type: local
+    provider: turboquant  # provider name kept for compatibility; the server is Inferix
+    endpoint: ${TURBOQUANT_URL:-http://127.0.0.1:7432}
+    # Inferix reports context_size 262144 with n_slots = 1, so one request can
+    # use the whole window (checked via GET /health on 2026-12-01).
+    context_window: 262144
+    is_coding_optimized: true
+    recommended_for: [coding, code_review, test_generation, planning, research]
+    rate_limit_rpm: 60
+    # Same thinking budget and timeout as the Q4_K_S entry above.
+    max_tokens: 24576
+    timeout_secs: 1500
+
   - name: qwen3.6-27b
     type: local
     provider: lmstudio   # lmstudio | ollama | llama_cpp
@@ -149,8 +163,8 @@ rate_limiting:
   max_backoff_seconds: 60
 
 defaults:
-  coding_model: Qwen3.8-27B-Q4_K_S
-  planning_model: Qwen3.8-27B-Q4_K_S
+  coding_model: Qwen3.8-27B-UD-Q6_K_M
+  planning_model: Qwen3.8-27B-UD-Q6_K_M
   fallback_model: openai/gpt-oss-120b:free
   # verify_model: <model-name>  # uncomment to route verification (verifier_agent)
   #   to a different/stronger model than development — otherwise it defaults
