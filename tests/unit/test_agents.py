@@ -98,7 +98,7 @@ class TestDeveloperRole:
 
         result = await role.execute(context)
 
-        assert result["success"] == False
+        assert not result["success"]
         assert "tool_executor" in result["error"]
 
     @pytest.mark.asyncio
@@ -108,7 +108,7 @@ class TestDeveloperRole:
         role = DeveloperRole()
         result = await role.execute({"task": "Implement login"})
 
-        assert result["success"] == False
+        assert not result["success"]
         assert "model_router" in result["error"]
 
     @pytest.mark.asyncio
@@ -247,7 +247,7 @@ class TestTesterRole:
             "model_router": mock_router,
         })
 
-        assert result["success"] == False
+        assert not result["success"]
         assert "tool_executor" in result["error"]
 
 
