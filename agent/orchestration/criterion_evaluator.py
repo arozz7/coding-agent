@@ -12,7 +12,7 @@ import platform
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Coroutine
+from typing import TYPE_CHECKING, Callable, Coroutine, Optional
 
 import structlog
 
@@ -98,6 +98,17 @@ def _glob_filtered(ws: Path, pattern: str) -> list[Path]:
     return matches
 
 
+def _find_named_file(ws: Path, rel: str) -> Optional[Path]:
+    """Return the file *rel* names: the exact path, else the shallowest file with
+    the same name anywhere under *ws* (agents often work in a project subfolder).
+    """
+    exact = ws / rel
+    if exact.is_file():
+        return exact
+    same_name = _glob_filtered(ws, f"**/{Path(rel).name}")
+    return same_name[0] if same_name else None
+
+
 class CriterionEvaluator:
     """Evaluates completion/acceptance criteria: auto-checks + LLM fallback."""
 
@@ -177,7 +188,7 @@ class CriterionEvaluator:
                 ok = len(matches) > 0
                 detail = f"found: {matches[0].relative_to(ws)}" if ok else f"no match: {rel}"
             else:
-                target = (ws / rel).resolve()
+                target = _find_named_file(ws, rel) or (ws / rel).resolve()
                 ok = target.exists()
                 if not ok:
                     # Fallback: agent may have used a different name — search recursively by ext
@@ -189,7 +200,8 @@ class CriterionEvaluator:
                     else:
                         detail = f"missing: {rel}"
                 else:
-                    detail = f"found: {rel}"
+                    found_at = rel if (ws / rel).exists() else target.relative_to(ws)
+                    detail = f"found: {found_at}"
             return CriterionResult(criterion=criterion, passed=ok, detail=detail)
 
         # --- auto-check: file contains ---
@@ -214,7 +226,7 @@ class CriterionEvaluator:
                             return CriterionResult(criterion=criterion, passed=True, detail=f"found: '{substring[:60]}' in {match.relative_to(ws)}")
                     return CriterionResult(criterion=criterion, passed=False, detail=f"not found: '{substring[:60]}' in any {rel}")
                 # Exact-filename path — if absent, fall back to recursive *.ext search
-                target_path = ws / rel
+                target_path = _find_named_file(ws, rel) or (ws / rel)
                 if not target_path.exists():
                     ext = Path(rel).suffix
                     fallback = _glob_filtered(ws, f"**/*{ext}") if ext else []
