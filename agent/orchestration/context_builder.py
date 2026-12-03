@@ -249,7 +249,15 @@ class ContextBuilder:
                 "  findstr      (not grep)\n"
                 "  $env:VAR     (not export VAR=)\n"
                 "Chain with: &&  (not ; or ||)\n"
-                "Paths use backslash or forward slash both work in npm/node/python."
+                "Paths use backslash or forward slash both work in npm/node/python.\n"
+                "Unix tools tail, head, grep, wc, sed and awk are not available: do not pipe "
+                "output through them, and do not write shims for them. Run "
+                "`python -m pytest -q` and read the whole output.\n"
+                "NEVER change PATH, the registry or system/user environment variables "
+                "(setx, winreg, reg add). Keep every change inside the workspace.\n"
+                "Never write a test that re-runs the project's own test entry point "
+                "(run_tests.*, `pytest tests`): it recurses and hangs the suite. "
+                "Test functions directly."
             )
         elif system == "Darwin":
             shell_guide = "Shell: zsh/bash (macOS)"

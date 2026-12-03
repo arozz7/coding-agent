@@ -21,6 +21,8 @@ from typing import Any, Callable, Dict, Optional
 from urllib.parse import urlparse
 import structlog
 
+from agent.tools.environment_guard import find_environment_modification, is_script_path
+
 logger = structlog.get_logger()
 
 _SHELL_MAX_LINES = 500
@@ -195,6 +197,14 @@ class ToolExecutor:
         """Write a file."""
         path = input.get("path", "")
         content = input.get("content", "")
+        if is_script_path(path):
+            reason = find_environment_modification(content)
+            if reason:
+                return (
+                    f"Error writing file: refused, the script {reason}. Agents must not "
+                    f"change the host PATH, registry or system environment; keep changes "
+                    f"inside the project workspace."
+                )
         try:
             self.fs_tool.write_file(path, content)
             return f"Successfully wrote {len(content)} bytes to {path}"

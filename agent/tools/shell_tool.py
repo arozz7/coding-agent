@@ -11,6 +11,8 @@ from typing import Callable, Optional
 
 import structlog
 
+from agent.tools.environment_guard import find_environment_modification
+
 logger = structlog.get_logger()
 
 IS_WINDOWS = platform.system() == "Windows"
@@ -207,6 +209,25 @@ def _validate_command(command: str) -> None:
     for pattern in _BLOCKED_PATTERNS:
         if pattern.search(command):
             raise ValueError(f"Command blocked by safety policy: {command[:120]!r}")
+    reason = find_environment_modification(command)
+    if reason:
+        raise ValueError(
+            f"Command blocked by safety policy ({reason}). Agents must not change the "
+            f"host PATH, registry or system environment: {command[:120]!r}"
+        )
+
+
+def _timeout_hint(command: str) -> str:
+    """Extra guidance appended to a timeout error for commands that usually hang."""
+    if "pytest" not in command.lower():
+        return ""
+    return (
+        ". A test run that exceeds the limit usually hangs: check for a test that "
+        "recurses (re-runs the suite entry point or spawns pytest), a server or "
+        "input() that never returns, or a missing timeout. Run ONE test file or test "
+        "id with `python -m pytest <file>::<test> -x -q --timeout=30` instead of the "
+        "whole suite, and do not retry the same full-suite command"
+    )
 
 
 
@@ -451,7 +472,12 @@ class ShellTool:
                 stdout, stderr = proc.communicate(timeout=5)
             except Exception:
                 stdout, stderr = "", ""
-            return {"success": False, "error": f"Command timed out after {timeout}s", "stdout": stdout, "stderr": stderr}
+            return {
+                "success": False,
+                "error": f"Command timed out after {timeout}s{_timeout_hint(command)}",
+                "stdout": stdout,
+                "stderr": stderr,
+            }
         except Exception as e:
             _kill_process_tree(proc.pid)
             self.logger.error("shell_error", command=command, error=str(e))
@@ -539,7 +565,7 @@ class ShellTool:
                 await asyncio.wait_for(proc.wait(), timeout=5)
             except asyncio.TimeoutError:
                 pass
-            return {"success": False, "error": f"Command timed out after {timeout}s"}
+            return {"success": False, "error": f"Command timed out after {timeout}s{_timeout_hint(command)}"}
 
         stdout = "".join(stdout_chunks)
         return {

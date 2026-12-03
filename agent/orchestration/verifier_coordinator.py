@@ -569,6 +569,16 @@ class VerifierCoordinator:
                 "Split into small focused modules (<150 lines each) and use imports/includes to compose them."
             )
 
+        if "timed out after" in combined:
+            return "test-hang", (
+                "The test run TIMED OUT, so the failure is a hang, not a failing assertion. "
+                "Do not re-run the whole suite. Find the cause first: a test that recurses "
+                "(re-runs run_tests.* or spawns pytest on itself), a server or input() that "
+                "never returns, or a missing timeout. Run a single test file or id with "
+                "`python -m pytest <file>::<test> -x -q --timeout=30`, fix or delete the "
+                "hanging test, then run the suite once."
+            )
+
         _SYNTAX_SIGNALS = (
             "syntaxerror", "parse error", "error ts", "cargo check", "--check",
             "syntax error", "unexpected token", "invalid syntax", "expected expression",
